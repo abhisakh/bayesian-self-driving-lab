@@ -75,3 +75,11 @@ def test_scenario_3_score_sd_column(tmp_path):
 def test_no_noise_information_falls_back_with_warning(tmp_path):
     data = to_training_data(load_experiments(write(tmp_path, f"{HEAD}\nS1,-0.85,33,0.2,90\n")))
     assert data.noise_sd == KNOWN_NOISE_SD and "DEFAULT" in data.noise_source
+
+
+def test_partial_score_sd_is_filled_with_median_and_warned(tmp_path):
+    text = (f"{HEAD},score_sd\nS1,-0.85,33,0.2,90,2.0\nS2,-0.70,33,0.2,40,6.0\n"
+            "S3,-0.60,33,0.2,5,\n")
+    data = to_training_data(load_experiments(write(tmp_path, text)))
+    assert list(data.point_sd) == [2.0, 6.0, 4.0]
+    assert "WARNING: 1 of 3 rows" in data.noise_source

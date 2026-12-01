@@ -91,7 +91,8 @@ def to_training_data(df: pd.DataFrame, noise_sd: float | None = None) -> Trainin
     """
     Turn a checked log into GP training data and decide how noise enters:
 
-      1. score_sd column filled for every usable row -> per-point noise (scenario 3)
+      1. score_sd column present (gaps filled with the median, with a warning)
+                                                     -> per-point noise (scenario 3)
       2. otherwise, noise_sd given by the user       -> that value (scenario 1, manual)
       3. otherwise, repeated recipes in the log      -> pooled SD of repeats (scenario 1+2)
       4. otherwise                                   -> default assumption, with a warning
@@ -102,12 +103,21 @@ def to_training_data(df: pd.DataFrame, noise_sd: float | None = None) -> Trainin
     X = np.array([to_unit(*row) for row in used[KNOBS].to_numpy(dtype=float)])
     scores = used["score"].to_numpy(dtype=float)
 
-    if "score_sd" in used.columns and used["score_sd"].notna().all():
-        point_sd = np.maximum(used["score_sd"].to_numpy(dtype=float), MIN_POINT_SD)
-        return TrainingData(
-            X, scores, point_sd, float(np.median(point_sd)),
-            "per-sample score_sd column (scenario 3)", used,
-        )
+    has_sd = used["score_sd"].notna() if "score_sd" in used.columns else None
+    if has_sd is not None and has_sd.any():
+        # Scenario 3. Rows without score_sd (e.g. imaged on one field only) get
+        # the median of the given SDs, and the user is told how many.
+        given = used.loc[has_sd, "score_sd"].to_numpy(dtype=float)
+        point_sd = used["score_sd"].fillna(float(np.median(given))).to_numpy(dtype=float)
+        point_sd = np.maximum(point_sd, MIN_POINT_SD)
+        source = "per-sample score_sd column (scenario 3)"
+        n_missing = int((~has_sd).sum())
+        if n_missing:
+            source += (
+                f"; WARNING: {n_missing} of {len(used)} rows had no score_sd and were "
+                f"given the median of the others ({np.median(given):.1f})"
+            )
+        return TrainingData(X, scores, point_sd, float(np.median(point_sd)), source, used)
     if noise_sd is not None:
         return TrainingData(X, scores, None, noise_sd, "given by you (--noise-sd)", used)
     groups = repeat_groups(used)

@@ -144,7 +144,7 @@ option that applies and prints which one it used.
 
 | Scenario | What you do in the lab | What you put in the log | What the code does |
 |---|---|---|---|
-| **3. Per-sample noise** | image N fields per sample (section 4) | `score_sd` for every usable row | each point gets its own noise: `make_gp(point_sd=...)` → `alpha` |
+| **3. Per-sample noise** | image N fields per sample (section 4) | `score_sd` for each usable row (rows left empty get the median of the others, with a printed warning) | each point gets its own noise: `make_gp(point_sd=...)` → `alpha` |
 | **Manual value** | you already know your noise | nothing; run with `--noise-sd 4` | that value in the `WhiteKernel` |
 | **1. Measured from repeats** | run the reference recipe 3–5 times at the start | several rows with the same recipe | pooled SD of the repeats → `WhiteKernel` start value (fit may adjust it ×0.5–×2) |
 | *(fallback)* | nothing | nothing | assumes SD = 3 and **warns you** |

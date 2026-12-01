@@ -189,7 +189,7 @@ python scripts/suggest_next.py examples/example_lab_log.csv   # simulated exampl
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                              # 66 tests, a few seconds
+pytest -q                              # 67 tests, a few seconds
 python scripts/demo_bo.py              # one BO campaign, printed step by step
 python scripts/run_evaluation.py       # 4 methods × 30 seeds (~1 min), writes results/ and figures/
 python scripts/plot_model_factors.py   # figure of the simulated landscape
@@ -221,7 +221,7 @@ bayesian-self-driving-lab/
 │   ├── make_example_logs.py           writes the example logs in examples/
 │   ├── plot_model_factors.py          figure of how the score is built
 │   └── plot_landscape.py              simple map of the simulated landscape
-├── tests/                             pytest suite (66 tests)
+├── tests/                             pytest suite (67 tests)
 ├── examples/                          SIMULATED example logs in the real-lab format
 ├── results/                           CSV outputs of the evaluations
 └── figures/                           plots used in this README
