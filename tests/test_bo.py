@@ -120,12 +120,27 @@ def test_gp_far_from_data_expects_nothing_and_stays_uncertain():
     assert sigma[0] * Y_SCALE > 5
 
 
+def _rec(v, measured, true):
+    return {"V_F": v, "frequency": 33.0, "duty_cycle": 0.2, "measured": measured, "true": true}
+
+
 def test_evaluation_pick_curve_uses_measured_not_true():
     from bsdl.evaluate import pick_quality_curve
 
     records = [
-        {"measured": 50.0, "true": 40.0},
-        {"measured": 60.0, "true": 30.0},  # lucky measurement, worse recipe
-        {"measured": 55.0, "true": 90.0},
+        _rec(-0.80, 50.0, 40.0),
+        _rec(-0.81, 60.0, 30.0),  # lucky measurement, worse recipe
+        _rec(-0.82, 55.0, 90.0),
     ]
     assert list(pick_quality_curve(records, budget=4)) == [40.0, 30.0, 30.0, 30.0]
+
+
+def test_evaluation_pick_curve_averages_repeats():
+    from bsdl.evaluate import pick_quality_curve
+
+    records = [
+        _rec(-0.80, 55.0, 90.0),
+        _rec(-0.81, 60.0, 30.0),  # lucky
+        _rec(-0.81, 40.0, 30.0),  # repeat of the lucky recipe: average 50 < 55
+    ]
+    assert list(pick_quality_curve(records, budget=3)) == [90.0, 30.0, 90.0]

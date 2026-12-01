@@ -17,6 +17,21 @@ Cu–thiourea nanowires (A. Sarma et al., *RSC Advances* **9**, 31900 (2019),
 forward potential and pulse frequency **by hand**. This project asks: how many
 experiments would a BO-driven robot need to find a good recipe instead?
 
+> **Want to use this with a real robot or lab?** Read the
+> **[Real-lab guide (docs/REAL_LAB_GUIDE.md)](docs/REAL_LAB_GUIDE.md)**: what to
+> record on the potentiostat and SEM, how to turn images into a score, how
+> measurement noise enters the model, and a step-by-step worked example.
+
+**Contents:**
+[Headline result](#headline-result-simulated-30-independent-campaigns-30-experiments-each) ·
+[The simulated lab](#the-simulated-lab) ·
+[Method](#method) ·
+[Lessons from debugging](#lessons-from-debugging-and-what-was-changed) ·
+[Using it with a real lab](#using-it-with-a-real-lab) ·
+[Limits](#limits-please-read) ·
+[Run it](#run-it) ·
+[Repository layout](#repository-layout)
+
 ## Headline result (simulated, 30 independent campaigns, 30 experiments each)
 
 ![comparison](figures/comparison_curves.png)
@@ -65,7 +80,8 @@ quality = 100 × deposits × no_side_reactions × good_V × good_f × good_duty
   paper; it only shows BO can find a known optimum efficiently.
 - Frequency acts on a log scale (window centred at 33 Hz, width 0.35 decades).
 - Assumed interaction: a longer duty cycle shifts the best V_F slightly less negative.
-- Gaussian measurement noise, SD = 3 score points; measured scores clipped at 0.
+- Gaussian measurement noise, SD = 3 score points; measured scores clipped to 0–100.
+- Optional (noise-scenario demo only): noise rising to SD 12 near the deposition onset.
 - One experiment at a time, each costs one unit, no failed runs.
 
 ## Method
@@ -122,6 +138,20 @@ Changes, all based on knowledge available *before* a campaign:
 reporting numbers the method was tuned on, all results above use fresh
 seeds 100–129.
 
+## Using it with a real lab
+
+The same BO code can drive real experiments through a simple ask–tell loop:
+you log each run in a CSV (recipe, score, optional per-sample uncertainty), and
+`scripts/suggest_next.py` reads the log and suggests the next recipe.
+**[docs/REAL_LAB_GUIDE.md](docs/REAL_LAB_GUIDE.md)** explains what to record on
+the potentiostat and SEM, how to turn images into a score, the three ways to
+give the model the measurement noise (measured from repeats, repeats during the
+campaign, per-sample SD from several SEM fields), and a step-by-step worked example.
+
+```bash
+python scripts/suggest_next.py examples/example_lab_log.csv   # simulated example log
+```
+
 ## Limits (please read)
 
 - **Simulated objective.** The landscape is smooth, has a single peak and is
@@ -147,7 +177,8 @@ seeds 100–129.
   constrained BO.
 - **Multiple objectives.** Quality vs. deposition time vs. material cost →
   multi-objective BO with a Pareto front.
-- **Real noise.** Noise that varies across recipes, outliers, instrument drift.
+- **Real noise.** Noise that varies across recipes, outliers, instrument drift
+  (partly handled: see the noise scenarios in the real-lab guide).
 - **Prior knowledge from humans or literature.** E.g. restricting V_F below the
   CV onset, or warm-starting from published recipes; this is where an LLM-based
   agent could help, with BO doing the sequential decision-making.
@@ -158,21 +189,95 @@ seeds 100–129.
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                              # 40 tests, a few seconds
+pytest -q                              # 66 tests, a few seconds
 python scripts/demo_bo.py              # one BO campaign, printed step by step
 python scripts/run_evaluation.py       # 4 methods × 30 seeds (~1 min), writes results/ and figures/
 python scripts/plot_model_factors.py   # figure of the simulated landscape
+python scripts/demo_noise_scenarios.py # the three noise scenarios (~1 min)
+python scripts/suggest_next.py examples/example_lab_log.csv   # real-lab tool on an example log
 ```
 
 ## Repository layout
 
 ```
-src/bsdl/simulator.py   simulated lab: true_quality(), SimulatedLab.run_experiment()
-src/bsdl/bo.py          GP surrogate, EI / UCB, BO loop
-src/bsdl/baselines.py   random and grid search
-src/bsdl/evaluate.py    many-seed comparison, "experiments to reach 95 %"
-scripts/                runnable demos and figure scripts
-tests/                  pytest suite (simulator physics, acquisition maths, loop, evaluation)
-results/                CSV outputs of the evaluation
-figures/                plots used in this README
+bayesian-self-driving-lab/
+├── README.md                          this file
+├── pyproject.toml                     package definition and dependencies
+├── .github/workflows/tests.yml        CI: runs pytest on every push
+├── docs/
+│   └── REAL_LAB_GUIDE.md              how to connect real robot / instrument data
+├── src/bsdl/                          the Python package
+│   ├── space.py                       the knobs and their allowed ranges
+│   ├── simulator.py                   the SIMULATED lab
+│   ├── bo.py                          GP model, EI / UCB, BO loop
+│   ├── baselines.py                   random and grid search
+│   ├── evaluate.py                    many-seed comparison
+│   └── lab_data.py                    reads a real experiment log (CSV)
+├── scripts/                           things you run
+│   ├── demo_bo.py                     one BO campaign, step by step
+│   ├── run_evaluation.py              main comparison → results/, figures/
+│   ├── demo_noise_scenarios.py        the three noise scenarios
+│   ├── suggest_next.py                real-lab tool: log in → next recipe out
+│   ├── make_example_logs.py           writes the example logs in examples/
+│   ├── plot_model_factors.py          figure of how the score is built
+│   └── plot_landscape.py              simple map of the simulated landscape
+├── tests/                             pytest suite (66 tests)
+├── examples/                          SIMULATED example logs in the real-lab format
+├── results/                           CSV outputs of the evaluations
+└── figures/                           plots used in this README
 ```
+
+### What each file does (click to open)
+
+**Documentation**
+
+| File | Purpose |
+|---|---|
+| [README.md](README.md) | Overview, results, method, limits (this file) |
+| [docs/REAL_LAB_GUIDE.md](docs/REAL_LAB_GUIDE.md) | Using the code with real experiments: what to record, SEM → score, noise, worked example |
+| [.github/workflows/tests.yml](.github/workflows/tests.yml) | GitHub Actions: installs the package and runs `pytest` on every push |
+| [pyproject.toml](pyproject.toml) | Package name, Python version, dependencies, pytest settings |
+
+**Code: `src/bsdl/`**
+
+| File | Purpose |
+|---|---|
+| [space.py](src/bsdl/space.py) | The three knobs and their ranges (`BOUNDS`). Edit for a real lab. |
+| [simulator.py](src/bsdl/simulator.py) | Simulated lab: `true_quality()`, `SimulatedLab.run_experiment()`, optional recipe-dependent noise and SEM-field scoring, list of `ASSUMPTIONS` |
+| [bo.py](src/bsdl/bo.py) | Coordinates (`to_unit` / `from_unit`), GP model with three noise options (`make_gp`, `fit_gp`), EI and UCB, `suggest_next()`, the BO loop `run_bo()` |
+| [baselines.py](src/bsdl/baselines.py) | Random search and cell-centred grid search |
+| [evaluate.py](src/bsdl/evaluate.py) | Runs every method over many seeds; "true quality of the pick"; experiments needed to reach 95 % |
+| [lab_data.py](src/bsdl/lab_data.py) | Reads and checks a real experiment log; decides how noise enters (repeats, `score_sd` or manual) |
+
+**Scripts: `scripts/`**
+
+| File | What it does | Output |
+|---|---|---|
+| [demo_bo.py](scripts/demo_bo.py) | One BO campaign, printed experiment by experiment | terminal |
+| [run_evaluation.py](scripts/run_evaluation.py) | BO (EI, UCB), random and grid search × 30 seeds | `results/curves.csv`, `results/reach_95pct.csv`, `figures/comparison_curves.png`, `figures/gp_map.png` |
+| [demo_noise_scenarios.py](scripts/demo_noise_scenarios.py) | The three noise scenarios on a lab with recipe-dependent noise | `results/noise_scenarios.csv` |
+| [suggest_next.py](scripts/suggest_next.py) | **Real-lab tool:** reads your log, prints the best recipe so far and the next one to try | terminal |
+| [make_example_logs.py](scripts/make_example_logs.py) | Writes the two simulated example logs | `examples/*.csv` |
+| [plot_model_factors.py](scripts/plot_model_factors.py) | How the simulated score is built from five factors | `figures/model_factors.png` |
+| [plot_landscape.py](scripts/plot_landscape.py) | Simple map of the simulated landscape | `figures/landscape_VF_freq.png` |
+
+**Tests: `tests/`**
+
+| File | What it checks |
+|---|---|
+| [test_simulator.py](tests/test_simulator.py) | The simulated physics behaves as assumed; noise, budget counting, input checks |
+| [test_bo.py](tests/test_bo.py) | Coordinates, EI / UCB maths, BO loop, prior-mean and length-scale fixes, evaluation pick rule |
+| [test_baselines.py](tests/test_baselines.py) | Random and grid search: budget, reproducibility, grid layout |
+| [test_noise_scenarios.py](tests/test_noise_scenarios.py) | The three ways noise enters the model |
+| [test_lab_data.py](tests/test_lab_data.py) | Reading real logs: required columns, clear errors, failed runs, noise choice |
+
+**Data and results**
+
+| File | Contents |
+|---|---|
+| [examples/example_lab_log.csv](examples/example_lab_log.csv) | SIMULATED example log: repeats of a reference recipe, start design, one failed run |
+| [examples/example_lab_log_sem_fields.csv](examples/example_lab_log_sem_fields.csv) | Same, with a per-sample `score_sd` from 4 SEM fields |
+| [results/curves.csv](results/curves.csv) | Every method × seed × experiment from the main comparison |
+| [results/reach_95pct.csv](results/reach_95pct.csv) | Experiments needed to reach 95 % of the optimum |
+| [results/noise_scenarios.csv](results/noise_scenarios.csv) | Summary of the noise-scenario demo |
+| [figures/](figures/) | All plots shown in this README |

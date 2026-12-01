@@ -32,15 +32,22 @@ METHODS: dict[str, Callable] = {
 def pick_quality_curve(records: list[dict], budget: int) -> np.ndarray:
     """
     For n = 1..budget: true quality of the recipe with the highest measured
-    score among the first n experiments. If a method stopped early (grid search
-    uses 27 of 30), its last value is carried forward.
+    score among the first n experiments. A recipe measured several times
+    (repeats) is judged by the AVERAGE of its measurements. If a method stopped
+    early (grid search uses 27 of 30), its last value is carried forward.
     """
     curve = np.empty(budget)
-    best_measured, pick_true = -np.inf, 0.0
+    sums: dict[tuple, list[float]] = {}  # recipe -> [sum of measurements, count, true]
+    pick_true = 0.0
     for n in range(budget):
-        if n < len(records) and records[n]["measured"] > best_measured:
-            best_measured = records[n]["measured"]
-            pick_true = records[n]["true"]
+        if n < len(records):
+            r = records[n]
+            key = (round(r["V_F"], 9), round(r["frequency"], 9), round(r["duty_cycle"], 9))
+            total = sums.setdefault(key, [0.0, 0, r["true"]])
+            total[0] += r["measured"]
+            total[1] += 1
+            best = max(sums.values(), key=lambda t: t[0] / t[1])
+            pick_true = best[2]
         curve[n] = pick_true
     return curve
 

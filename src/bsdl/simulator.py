@@ -28,14 +28,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-# ---------------------------------------------------------------------------
-# Search space: the allowed range of each knob.
-# ---------------------------------------------------------------------------
-BOUNDS: dict[str, tuple[float, float]] = {
-    "V_F": (-1.0, -0.3),  # volts vs Ag/AgCl, range explored in the paper
-    "frequency": (5.0, 500.0),  # Hz, range explored in the paper
-    "duty_cycle": (0.05, 0.5),  # assumed range (paper used 20 %)
-}
+from bsdl.space import BOUNDS  # shared with the real-lab tools
 
 # ---------------------------------------------------------------------------
 # Model parameters. Change these and you change the "physics" of the toy lab.
@@ -59,6 +52,12 @@ DUTY_WIDTH = 0.10  # Width of the good duty-cycle window.
 MAX_SCORE = 100.0
 NOISE_SD = 3.0  # Measurement noise (standard deviation, in score units).
 
+# Optional "heteroscedastic" lab: noise that depends on the recipe. Assumed:
+# near the deposition onset, wire growth is erratic, so repeat samples scatter
+# much more (SD up to NOISE_SD + EXTRA_NOISE_AT_ONSET) than elsewhere.
+EXTRA_NOISE_AT_ONSET = 9.0
+ONSET_NOISE_WIDTH = 0.06  # V
+
 ASSUMPTIONS = [
     "The objective is a hand-built function, NOT a model fitted to measured data.",
     f"No deposition above about {V_ONSET} V (smooth switch-on, width {ONSET_WIDTH} V), "
@@ -73,8 +72,12 @@ ASSUMPTIONS = [
     "Assumed interaction: a longer duty cycle delivers more charge per pulse, so the "
     f"best V_F becomes slightly less negative ({V_OPT_DUTY_SLOPE} V per unit duty cycle).",
     f"Each measurement has Gaussian noise with standard deviation {NOISE_SD}; "
-    "measured scores are clipped at 0 (a quality score cannot be negative).",
+    "measured scores are clipped to 0..100 (the score is defined on that scale).",
     "One experiment at a time, each costs one unit of budget, no failed runs.",
+    "Optional heteroscedastic mode (off by default): noise SD rises from "
+    f"{NOISE_SD} to {NOISE_SD + EXTRA_NOISE_AT_ONSET} near the deposition onset.",
+    "Optional per-sample uncertainty: a sample is scored on several SEM fields of "
+    "view; the spread between fields gives that sample's own standard error.",
 ]
 
 
@@ -88,16 +91,10 @@ def best_potential(duty_cycle: float | np.ndarray) -> float | np.ndarray:
     return V_OPT_AT_20PCT + V_OPT_DUTY_SLOPE * (duty_cycle - DUTY_OPT)
 
 
-def true_quality(V_F, frequency, duty_cycle):
+def quality_factors(V_F, frequency, duty_cycle) -> dict[str, np.ndarray]:
     """
-    Noise-free 'true' quality. A real lab never lets you see this; we use it
-    only to evaluate how well each search method did.
-
-    Works on scalars or on numpy arrays of equal shape (handy for plotting maps).
-
-    Built as a product of factors, each between 0 and 1:
-        quality = 100 * deposits * no_side_reactions * good_V * good_f * good_duty
-    A product means one bad knob ruins the result, which is how a recipe behaves.
+    The five factors (each between 0 and 1) whose product is the true quality.
+    Exposed separately so the README figure can show each one.
     """
     V_F = np.asarray(V_F, dtype=float)
     frequency = np.asarray(frequency, dtype=float)
@@ -118,7 +115,44 @@ def true_quality(V_F, frequency, duty_cycle):
     # 5. Preferred duty cycle.
     good_duty = np.exp(-0.5 * ((duty_cycle - DUTY_OPT) / DUTY_WIDTH) ** 2)
 
-    quality = MAX_SCORE * deposits * no_side_reactions * good_V * good_f * good_duty
+    return {
+        "deposits": deposits,
+        "no_side_reactions": no_side_reactions,
+        "good_V": good_V,
+        "good_f": good_f,
+        "good_duty": good_duty,
+    }
+
+
+def noise_sd_at(V_F, heteroscedastic: bool = False):
+    """Measurement-noise SD (score units) at a given potential."""
+    if not heteroscedastic:
+        return NOISE_SD
+    return NOISE_SD + EXTRA_NOISE_AT_ONSET * np.exp(
+        -0.5 * ((np.asarray(V_F, dtype=float) - V_ONSET) / ONSET_NOISE_WIDTH) ** 2
+    )
+
+
+def true_quality(V_F, frequency, duty_cycle):
+    """
+    Noise-free 'true' quality. A real lab never lets you see this; we use it
+    only to evaluate how well each search method did.
+
+    Works on scalars or on numpy arrays of equal shape (handy for plotting maps).
+
+    Built as a product of factors, each between 0 and 1:
+        quality = 100 * deposits * no_side_reactions * good_V * good_f * good_duty
+    A product means one bad knob ruins the result, which is how a recipe behaves.
+    """
+    fac = quality_factors(V_F, frequency, duty_cycle)
+    quality = (
+        MAX_SCORE
+        * fac["deposits"]
+        * fac["no_side_reactions"]
+        * fac["good_V"]
+        * fac["good_f"]
+        * fac["good_duty"]
+    )
     return quality if quality.ndim else float(quality)
 
 
@@ -135,10 +169,11 @@ class SimulatedLab:
     and keeps a log so we can count how many experiments a method used.
 
     Give it a seed so that every run is reproducible.
+    heteroscedastic=True makes the noise larger near the deposition onset.
     """
 
     seed: int | None = None
-    noise_sd: float = NOISE_SD
+    heteroscedastic: bool = False
     history: list[dict] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -149,24 +184,52 @@ class SimulatedLab:
         """Experiments run so far (= budget spent)."""
         return len(self.history)
 
-    def run_experiment(self, V_F: float, frequency: float, duty_cycle: float) -> float:
-        """Run ONE experiment and return the measured (noisy) quality score."""
+    def _check(self, V_F: float, frequency: float, duty_cycle: float) -> None:
         _check_in_bounds("V_F", V_F)
         _check_in_bounds("frequency", frequency)
         _check_in_bounds("duty_cycle", duty_cycle)
 
+    def run_experiment(self, V_F: float, frequency: float, duty_cycle: float) -> float:
+        """Run ONE experiment and return the measured (noisy) quality score."""
+        self._check(V_F, frequency, duty_cycle)
         truth = true_quality(V_F, frequency, duty_cycle)
-        measured = max(0.0, truth + self._rng.normal(0.0, self.noise_sd))
+        sd = float(noise_sd_at(V_F, self.heteroscedastic))
+        measured = float(np.clip(truth + self._rng.normal(0.0, sd), 0.0, MAX_SCORE))
+        self.history.append(
+            {"V_F": V_F, "frequency": frequency, "duty_cycle": duty_cycle, "measured": measured}
+        )
+        return measured
 
+    def run_experiment_fields(
+        self, V_F: float, frequency: float, duty_cycle: float, n_fields: int = 4
+    ) -> tuple[float, float]:
+        """
+        Run ONE experiment (one sample) but score it on `n_fields` SEM fields of
+        view, like an operator imaging several spots of the same electrode.
+
+        Returns (score, score_sd): the mean over fields and its standard error
+        (std between fields / sqrt(n_fields)). The field noise is scaled so that
+        the mean has the same noise as run_experiment(); the difference is that
+        you now also get an ESTIMATE of that noise for this particular sample.
+        """
+        if n_fields < 2:
+            raise ValueError("need at least 2 fields to estimate a spread")
+        self._check(V_F, frequency, duty_cycle)
+        truth = true_quality(V_F, frequency, duty_cycle)
+        sd = float(noise_sd_at(V_F, self.heteroscedastic))
+        fields = np.clip(truth + self._rng.normal(0.0, sd * np.sqrt(n_fields), n_fields), 0.0, MAX_SCORE)
+        score = float(fields.mean())
+        score_sd = float(fields.std(ddof=1) / np.sqrt(n_fields))
         self.history.append(
             {
                 "V_F": V_F,
                 "frequency": frequency,
                 "duty_cycle": duty_cycle,
-                "measured": measured,
+                "measured": score,
+                "measured_sd": score_sd,
             }
         )
-        return measured
+        return score, score_sd
 
 
 def find_true_optimum(n_grid: int = 61) -> dict:
