@@ -1,0 +1,5 @@
+method,reached,median_experiments,q25,q75
+BO (EI),25/30,17.0,15.0,20.0
+"BO (UCB, κ=2)",23/30,17.0,13.5,19.5
+Random search,2/30,12.5,11.25,13.75
+Grid search,0/30,,,
