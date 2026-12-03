@@ -4,3 +4,10 @@ __pycache__/
 *.egg-info/
 .venv/
 .DS_Store
+
+# Secrets (API keys)
+.env
+
+# Zenodo datasets: check licence before publishing (see data/README.md)
+data/raw/ze41_combined.csv
+data/raw/az91_Features.csv

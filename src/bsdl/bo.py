@@ -197,11 +197,16 @@ def suggest_next(
     acquisition: str = "ei",
     n_candidates: int = 5000,
     kappa: float = 2.0,
+    exclude: np.ndarray | None = None,
+    exclude_radius: float = 0.05,
 ) -> np.ndarray:
     """
     The heart of BO: given a GP fitted to the experiments X so far, return the
     unit-cube point where the acquisition function is highest.
-    Used both by the simulated loop and by the real-lab tool.
+    Used by the simulated loop, the real-lab tool and the agent.
+
+    exclude: unit-cube points whose neighbourhood (distance < exclude_radius)
+    must not be proposed, e.g. recipes the agent's safety check rejected.
     """
     if acquisition not in ("ei", "ucb"):
         raise ValueError("acquisition must be 'ei' or 'ucb'")
@@ -214,7 +219,24 @@ def suggest_next(
         scores = expected_improvement(mu, sigma, best)
     else:
         scores = upper_confidence_bound(mu, sigma, kappa)
+    if exclude is not None and len(exclude):
+        dist = np.linalg.norm(candidates[:, None, :] - np.asarray(exclude)[None, :, :], axis=2)
+        scores = np.where(dist.min(axis=1) < exclude_radius, -np.inf, scores)
+        if np.all(np.isinf(scores)):
+            raise ValueError("every candidate is excluded")
     return candidates[np.argmax(scores)]
+
+
+def ei_parts(mu: float, sigma: float, best: float, xi: float = 0.01) -> tuple[float, float]:
+    """
+    Split Expected Improvement into its two terms (same formula as above):
+        exploitation = (mu - best - xi) * Phi(z)   (high predicted mean)
+        exploration  = sigma * phi(z)              (high uncertainty)
+    Their sum is EI. Used by the agent to say which one drove a suggestion.
+    """
+    sigma = max(sigma, 1e-12)
+    z = (mu - best - xi) / sigma
+    return float((mu - best - xi) * norm.cdf(z)), float(sigma * norm.pdf(z))
 
 
 def pooled_sd(groups: list[list[float]]) -> float:

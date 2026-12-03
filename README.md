@@ -28,7 +28,10 @@ experiments would a BO-driven robot need to find a good recipe instead?
 [Method](#method) ·
 [Lessons from debugging](#lessons-from-debugging-and-what-was-changed) ·
 [Using it with a real lab](#using-it-with-a-real-lab) ·
+[Experiment-planning agent](#experiment-planning-agent-langgraph) ·
 [Limits](#limits-please-read) ·
+[Next steps](#next-steps) ·
+[Credits](#credits-and-data-sources) ·
 [Run it](#run-it) ·
 [Repository layout](#repository-layout)
 
@@ -152,6 +155,46 @@ campaign, per-sample SD from several SEM fields), and a step-by-step worked exam
 python scripts/suggest_next.py examples/example_lab_log.csv   # simulated example log
 ```
 
+## Experiment-planning agent (LangGraph)
+
+A small agent wraps the BO loop for real-lab use. The division of labour is strict:
+
+| Part | Decides | Implemented as |
+|---|---|---|
+| **BO** | *which* recipe to propose | GP + Expected Improvement |
+| **Safety rules** | whether the proposal is *acceptable* (inside ranges, below the Cu deposition onset, not next to a failed run) | plain Python |
+| **Routing** | accept / ask BO again (rejected region excluded) / hand over to a human after 3 rejections | plain Python |
+| **What to check before running** | e.g. "uncertain: repeat if surprisingly good", "near onset: run a fresh CV" | plain Python, from the data |
+| **LLM** (Gemini, optional) | nothing; it only *explains* the decision in plain language | LangChain chat model |
+
+```
+START → load_log → propose (BO) → check (rules) ──ok──→ explain (LLM or template) → END
+                       ▲                │
+                       └──── retry ◄────┘   (rejected; after 3 rejections: "needs a human")
+```
+
+Design choices, each backed by tests:
+
+- The printed recipe always comes from BO, never from LLM text (a test uses a fake LLM that
+  "suggests" +5 V; the recipe is unaffected).
+- The LLM receives only a small, rounded summary, never the raw log.
+- Whether a step is exploration or exploitation is **computed** by splitting Expected
+  Improvement into its two terms, not guessed by the LLM.
+- LLM failures are **classified** (rate limit, daily quota, bad key, wrong model, network,
+  timeout, server, blocked) and retried at most once, and only when retrying can help;
+  truncated answers are detected and flagged. Without an LLM, or when it fails, a template
+  explanation is used, so the agent always works.
+- Each fix to the LLM interface came from a real Gemini run that went wrong (an invented
+  "attempt 10", false precision, Markdown in a terminal, a cut-off answer, advice that
+  repeated an internal field name) and is kept as a regression test.
+
+```bash
+pip install -e ".[agent]"     # LangGraph + Gemini connector + python-dotenv
+# .env: GOOGLE_API_KEY=...  and  GEMINI_MODEL=<model name from Google AI Studio>
+python scripts/agent_suggest.py examples/example_lab_log.csv --max-vf -0.68               # template explanation
+python scripts/agent_suggest.py examples/example_lab_log.csv --max-vf -0.68 --llm gemini  # LLM explanation
+```
+
 ## Limits (please read)
 
 - **Simulated objective.** The landscape is smooth, has a single peak and is
@@ -183,19 +226,44 @@ python scripts/suggest_next.py examples/example_lab_log.csv   # simulated exampl
   CV onset, or warm-starting from published recipes; this is where an LLM-based
   agent could help, with BO doing the sequential decision-making.
 
+## Next steps
+
+Planned, not yet done:
+
+- **Case study 2: real corrosion data.** Pool-based BO on published Hereon data for
+  organic corrosion modulators on the Mg alloy ZE41 (Schiessler et al., 2023): hide the
+  measured inhibition efficiencies, let BO "measure" one molecule at a time, and compare
+  with random selection. Planned design: inhibition power (dB) as the target; descriptors
+  reduced *without* looking at the target, to avoid information leakage. The data check
+  is done (see [data/README.md](data/README.md)); the modelling is not.
+- **LLM-proposed priors.** Let the LLM propose search ranges or starting recipes from
+  the literature, with justification, which plain code validates before BO uses them.
+- **Real-robot features.** Batch suggestions, a feasibility model for failed runs,
+  human approval before a recipe is sent to an instrument.
+
 ## Run it
 
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                              # 67 tests, a few seconds
+pytest -q                              # 109 tests, a few seconds
 python scripts/demo_bo.py              # one BO campaign, printed step by step
 python scripts/run_evaluation.py       # 4 methods × 30 seeds (~1 min), writes results/ and figures/
 python scripts/plot_model_factors.py   # figure of the simulated landscape
 python scripts/demo_noise_scenarios.py # the three noise scenarios (~1 min)
 python scripts/suggest_next.py examples/example_lab_log.csv   # real-lab tool on an example log
 ```
+
+## Credits and data sources
+
+All code in this repository is my own. The simulated lab is motivated by my own
+experiment: A. Sarma et al., *RSC Advances* **9**, 31900 (2019),
+[doi:10.1039/c9ra04293h](https://doi.org/10.1039/c9ra04293h).
+`data/` contains the planned real-data case study: a table extracted from the open-access
+supplement of Würger et al., *npj Mater. Degrad.* **5**, 2 (2021), and download
+instructions for published Zenodo datasets (Schiessler et al. 2023; Li et al. 2023),
+which are not redistributed here. Example lab logs in `examples/` are simulated.
 
 ## Repository layout
 
@@ -212,16 +280,18 @@ bayesian-self-driving-lab/
 │   ├── bo.py                          GP model, EI / UCB, BO loop
 │   ├── baselines.py                   random and grid search
 │   ├── evaluate.py                    many-seed comparison
-│   └── lab_data.py                    reads a real experiment log (CSV)
+│   ├── lab_data.py                    reads a real experiment log (CSV)
+│   └── agent/                         experiment-planning agent (nodes, graph, LLM error handling)
 ├── scripts/                           things you run
 │   ├── demo_bo.py                     one BO campaign, step by step
 │   ├── run_evaluation.py              main comparison → results/, figures/
 │   ├── demo_noise_scenarios.py        the three noise scenarios
 │   ├── suggest_next.py                real-lab tool: log in → next recipe out
+│   ├── agent_suggest.py               same, through the agent (rules + explanation)
 │   ├── make_example_logs.py           writes the example logs in examples/
 │   ├── plot_model_factors.py          figure of how the score is built
 │   └── plot_landscape.py              simple map of the simulated landscape
-├── tests/                             pytest suite (67 tests)
+├── tests/                             pytest suite (109 tests)
 ├── examples/                          SIMULATED example logs in the real-lab format
 ├── results/                           CSV outputs of the evaluations
 └── figures/                           plots used in this README
@@ -248,6 +318,9 @@ bayesian-self-driving-lab/
 | [baselines.py](src/bsdl/baselines.py) | Random search and cell-centred grid search |
 | [evaluate.py](src/bsdl/evaluate.py) | Runs every method over many seeds; "true quality of the pick"; experiments needed to reach 95 % |
 | [lab_data.py](src/bsdl/lab_data.py) | Reads and checks a real experiment log; decides how noise enters (repeats, `score_sd` or manual) |
+| [agent/nodes.py](src/bsdl/agent/nodes.py) | The agent's steps as plain functions: load log, BO proposal, safety rules, checks for the scientist, explanation |
+| [agent/graph.py](src/bsdl/agent/graph.py) | The same steps wired as a LangGraph state graph with the retry loop |
+| [agent/llm_errors.py](src/bsdl/agent/llm_errors.py) | Classifies LLM failures and decides whether a retry makes sense |
 
 **Scripts: `scripts/`**
 
@@ -257,6 +330,7 @@ bayesian-self-driving-lab/
 | [run_evaluation.py](scripts/run_evaluation.py) | BO (EI, UCB), random and grid search × 30 seeds | `results/curves.csv`, `results/reach_95pct.csv`, `figures/comparison_curves.png`, `figures/gp_map.png` |
 | [demo_noise_scenarios.py](scripts/demo_noise_scenarios.py) | The three noise scenarios on a lab with recipe-dependent noise | `results/noise_scenarios.csv` |
 | [suggest_next.py](scripts/suggest_next.py) | **Real-lab tool:** reads your log, prints the best recipe so far and the next one to try | terminal |
+| [agent_suggest.py](scripts/agent_suggest.py) | **Agent:** BO proposal + safety rules + plain-language explanation (template or Gemini) | terminal |
 | [make_example_logs.py](scripts/make_example_logs.py) | Writes the two simulated example logs | `examples/*.csv` |
 | [plot_model_factors.py](scripts/plot_model_factors.py) | How the simulated score is built from five factors | `figures/model_factors.png` |
 | [plot_landscape.py](scripts/plot_landscape.py) | Simple map of the simulated landscape | `figures/landscape_VF_freq.png` |
@@ -270,6 +344,9 @@ bayesian-self-driving-lab/
 | [test_baselines.py](tests/test_baselines.py) | Random and grid search: budget, reproducibility, grid layout |
 | [test_noise_scenarios.py](tests/test_noise_scenarios.py) | The three ways noise enters the model |
 | [test_lab_data.py](tests/test_lab_data.py) | Reading real logs: required columns, clear errors, failed runs, noise choice |
+| [test_agent_nodes.py](tests/test_agent_nodes.py) | Agent steps: rules, retry and human hand-over, the LLM cannot change the recipe, regression tests from real Gemini runs |
+| [test_agent_graph.py](tests/test_agent_graph.py) | The LangGraph version behaves exactly like the plain version (runs where LangGraph is installed) |
+| [test_llm_errors.py](tests/test_llm_errors.py) | Error classification and retry policy |
 
 **Data and results**
 

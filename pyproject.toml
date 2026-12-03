@@ -6,7 +6,10 @@ requires-python = ">=3.12"
 dependencies = ["numpy", "scipy", "scikit-learn", "matplotlib", "pandas"]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+# dev includes LangGraph so CI also tests the agent graph (no API key needed)
+dev = ["pytest", "langgraph", "langchain-core"]
+# for running the agent with a real LLM (Gemini)
+agent = ["langgraph", "langchain-core", "langchain-google-genai", "python-dotenv"]
 
 [build-system]
 requires = ["setuptools>=68"]
